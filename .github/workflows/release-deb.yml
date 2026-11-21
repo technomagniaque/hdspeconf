@@ -1,0 +1,153 @@
+name: Build & Release Debian .deb
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version string (e.g. 1.0.0); defaults to 1.0.0+g<sha>'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential dpkg-dev \
+            libasound2-dev libwxgtk3.2-dev
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine package version
+        id: meta
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VER="${TAG#v}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            TAG="v${{ inputs.version }}"
+            VER="${{ inputs.version }}"
+          else
+            SHA="$(git rev-parse --short HEAD)"
+            TAG=""
+            VER="1.0.0+g${SHA}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "deb=hdspeconf_${VER}-1_amd64.deb" >> "$GITHUB_OUTPUT"
+
+      - name: Build hdspeconf
+        run: |
+          make depend
+          make -j"$(nproc)"
+
+      - name: Package .deb (runtime dependencies only)
+        env:
+          VER: ${{ steps.meta.outputs.version }}
+          DEB: ${{ steps.meta.outputs.deb }}
+        run: |
+          SHLIB_DIR="$(mktemp -d)"
+          mkdir -p "${SHLIB_DIR}/debian"
+          touch "${SHLIB_DIR}/debian/control"
+          DEPENDS="$(cd "${SHLIB_DIR}" && dpkg-shlibdeps -O "${GITHUB_WORKSPACE}/hdspeconf" | sed 's/^shlibs:Depends=//')"
+          rm -rf "${SHLIB_DIR}"
+          echo "Computed runtime Depends: ${DEPENDS}"
+
+          STAGE="$(mktemp -d)"
+          mkdir -p \
+            "${STAGE}/DEBIAN" \
+            "${STAGE}/usr/lib/hdspeconf" \
+            "${STAGE}/usr/bin" \
+            "${STAGE}/usr/share/applications"
+
+          cp hdspeconf "${STAGE}/usr/lib/hdspeconf/hdspeconf"
+          strip "${STAGE}/usr/lib/hdspeconf/hdspeconf"
+          cp dialog-warning.png "${STAGE}/usr/lib/hdspeconf/dialog-warning.png"
+
+          cat > "${STAGE}/usr/bin/hdspeconf" <<'EOF'
+          #!/bin/sh
+          cd /usr/lib/hdspeconf && exec ./hdspeconf "$@"
+          EOF
+
+          cat > "${STAGE}/usr/share/applications/hdspeconf.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=HDSPeConf
+          Comment=Configuration GUI for RME HDSPe sound cards
+          Exec=hdspeconf
+          Terminal=false
+          Categories=AudioVideo;Audio;Mixer;
+          EOF
+
+          cat > "${STAGE}/DEBIAN/control" <<EOF
+          Package: hdspeconf
+          Version: ${VER}-1
+          Architecture: amd64
+          Maintainer: technomagniaque <technomagniaque@users.noreply.github.com>
+          Depends: ${DEPENDS}
+          Section: sound
+          Priority: optional
+          Description: Configuration GUI for RME HDSPe sound cards
+           User space configuration tool for RME HDSPe MADI, AES, RayDAT, AIO
+           and AIO Pro cards driven by snd-hdspe (built for Debian 13 trixie).
+          EOF
+
+          chmod 0755 \
+            "${STAGE}" \
+            "${STAGE}/DEBIAN" \
+            "${STAGE}/usr/bin/hdspeconf" \
+            "${STAGE}/usr/lib/hdspeconf/hdspeconf"
+
+          mkdir -p dist
+          dpkg-deb --build --root-owner-group "${STAGE}" "dist/${DEB}"
+          rm -rf "${STAGE}"
+
+          dpkg-deb -I "dist/${DEB}"
+          dpkg-deb -c "dist/${DEB}"
+          (cd dist && sha256sum "${DEB}" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hdspeconf-deb
+          path: dist/*
+
+  release:
+    needs: build-deb
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download .deb artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: hdspeconf-deb
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            gh release create "${TAG}" dist/* \
+              --title "hdspeconf ${TAG} (Debian 13 amd64 .deb)" \
+              --generate-notes
+          fi
