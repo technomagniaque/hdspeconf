@@ -399,6 +399,9 @@ AESCard::AESCard(int index)
 {
   modelName = "AES";
   tcoSyncChoice = 9;
+  // The panel reads syncFreq/syncStatus channels 0..10 by fixed index.
+  requireChannels(syncFreq, 11);
+  requireChannels(syncStatus, 11);
 }
 
 AESCard::~AESCard()

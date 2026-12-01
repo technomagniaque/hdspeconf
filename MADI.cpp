@@ -326,6 +326,9 @@ MADICard::MADICard(int index)
 {
   modelName = "MADI";
   tcoSyncChoice = 2;
+  // The panel reads syncFreq/syncStatus channels 0..3 by fixed index.
+  requireChannels(syncFreq, 4);
+  requireChannels(syncStatus, 4);
 }
 
 MADICard::~MADICard()

@@ -32,7 +32,7 @@ class HDSPeCardEnumerator {
   //! \brief Get the i-th HDSPe card on the system.
   HDSPeCard* getCard(int i)
   {
-    return i<0 || i>(int)cards.size() ? nullptr : cards[i];
+    return i<0 || i>=(int)cards.size() ? nullptr : cards[i];
   }
 
   //! \brief Get all HDSPe cards on the system.
@@ -135,14 +135,17 @@ class HDSPeCard: public SndCard {
   bool internalRateDeviates(void) const;
 
   //! \brief Calculate pitch from frame rate: 0 if both rates are equal,
-  //! <0 if rate<ref, >0 if rate>ref, -1 if rate==0.
+  //! <0 if rate<ref, >0 if rate>ref, -1 if rate==0, 0 if ref==0 (no
+  //! reference clock: no pitch can be measured, the neutral value is shown).
   static double getPitch(double rate, double ref);
   double getPitch(double rate) const;
 
   //! \brief Get system pitch.
   double getPitch(void) const;
 
-  // \brief Set internal pitch:
+  //! \brief Set internal pitch. Throws a std::runtime_error if the resulting
+  //! internal rate is not positive (pitch <= -1 or unknown internal frequency)
+  //! or out of the DDS range accepted by the driver.
   void setPitch(double pitch);
 
   //! \brief Up 1 Hz
@@ -158,6 +161,12 @@ class HDSPeCard: public SndCard {
   double prevPitch(void);    
 
  protected:
+  //! \brief Throws a std::runtime_error if control c has fewer than n
+  //! channels. The panels index syncFreq/syncStatus values with fixed
+  //! indices: a driver exposing fewer channels must not lead to reads past
+  //! the end of the value cache.
+  static void requireChannels(const SndControl& c, unsigned n);
+
   //! \brief Checks whether driver really is HDSPe, before initializing
   //! card properties during HDSPeCard construction.
   class DriverCheck {

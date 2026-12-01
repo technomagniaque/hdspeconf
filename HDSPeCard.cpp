@@ -108,6 +108,9 @@ HDSPeCard::HDSPeCard(int index)
   , sampleRate   (this, "Raw Sample Rate", SndControl::HWDEP)
   , dds          (this, "DDS", SndControl::HWDEP)
 {
+  // getSystemSampleRate() divides channel 0 (numerator) by channel 1.
+  requireChannels(sampleRate, 2);
+
   if (tcoPresent)
     tco = new HDSPeTCO(this);
 
@@ -130,6 +133,16 @@ void HDSPeCard::onStatusChange(void)
     // rate, take the maximum of their desired rate and ours.
     statusPolling.set(statusPollFreq);
   }
+}
+
+void HDSPeCard::requireChannels(const SndControl& c, unsigned n)
+{
+  if (c.getCount() < n)
+    throw std::runtime_error("Control '" + c.getName() + "' has "
+			     + std::to_string(c.getCount())
+			     + " channels, this program needs "
+			     + std::to_string(n)
+			     + " (snd-hdspe driver version mismatch?).\n");
 }
 
 const std::string HDSPeCard::getPrettyName(void) const
@@ -171,7 +184,7 @@ int HDSPeCard::freqRate(unsigned freq)
     128000, 176400, 192000
   };
   
-  return (freq < 0 || freq >= 10) ? 0 : freqRates[freq];
+  return freq >= 10 ? 0 : freqRates[freq];   // unsigned: never < 0
 }
 
 int HDSPeCard::nearestStandardSampleRate(int rate)
@@ -240,14 +253,18 @@ int HDSPeCard::getReferenceSampleRate(void) const
 		  ? internalFreq+1 : getExternalFreq());
 }
 
+// A zero denominator (no measurement yet) yields 0.0, the "unknown rate"
+// value that sampleRateDeviates() and the panels already treat as such,
+// instead of inf/NaN (whose conversion to int in the panels is undefined).
 double HDSPeCard::getSystemSampleRate(void) const
 {
-  return (double)sampleRate[0] / (double)sampleRate[1];
+  return sampleRate[1] == 0 ? 0.0
+    : (double)sampleRate[0] / (double)sampleRate[1];
 }
 
 double HDSPeCard::getInternalSampleRate(void) const
 {
-  return (double)sampleRate[0] / (double)dds;
+  return dds == 0 ? 0.0 : (double)sampleRate[0] / (double)dds;
 }
 
 bool HDSPeCard::internalRateDeviates(void) const
@@ -264,6 +281,11 @@ double HDSPeCard::getPitch(double rate, double ref)
 {
   rate = singleSpeedRate(rate);
   ref = singleSpeedRate(ref);
+  // No reference (ref == 0, e.g. no valid external clock): no pitch can be
+  // computed; 0 = neutral, like sampleRateDeviates() which reports no
+  // deviation without a reference. Avoids inf/NaN reaching the pitch slider.
+  if (ref == 0.0)
+    return 0.0;
   return (rate - ref) / ref;
 }
 
@@ -280,7 +302,13 @@ double HDSPeCard::getPitch(void) const
 void HDSPeCard::setPitch(double pitch)
 {
   double desiredRate = (double)freqRate(internalFreq+1) * (1.0 + pitch);
-  dds.set((double)sampleRate[0] / desiredRate);
+  if (!(desiredRate > 0.0))
+    throw std::runtime_error("setPitch: invalid internal frequency "
+			     + std::to_string(internalFreq)
+			     + " or pitch " + std::to_string(pitch) + ".\n");
+  // Rounded rather than truncated to the nearest DDS value; out-of-range
+  // values are refused by SndIntControl::write().
+  dds.set(lround((double)sampleRate[0] / desiredRate));
 }
 
 double HDSPeCard::upPitch(void)
@@ -366,9 +394,11 @@ HDSPeTCO::~HDSPeTCO()
 
 void HDSPeTCO::getFrameRate(int *fps, int *df)
 {
-  static int fpss[6] = { 0, 1, 2, 2, 3, 3 };
-  static int dfs[6]  = { 0, 0, 0, 1, 0, 1 };
-  if (frameRate > 6)
+  static const int fpss[6] = { 0, 1, 2, 2, 3, 3 };
+  static const int dfs[6]  = { 0, 0, 0, 1, 0, 1 };
+  // 6 values (0..5) in the driver: "24 fps" ... "30 dfps". Was "> 6",
+  // which let index 6 read past the end of both tables.
+  if (frameRate >= 6)
     throw std::runtime_error("Unrecognized TCO frame rate value "
 			     + std::to_string(frameRate) + ".\n");
   *fps = fpss[frameRate];
@@ -377,6 +407,10 @@ void HDSPeTCO::getFrameRate(int *fps, int *df)
 
 void HDSPeTCO::setFrameRate(int fps, int df)
 {
-  int fr[8] = { 0, 1, 2, 4,   0, 1, 3, 5 };
+  static const int fr[8] = { 0, 1, 2, 4,   0, 1, 3, 5 };
+  if (fps < 0 || fps > 3 || df < 0 || df > 1)
+    throw std::runtime_error("Invalid TCO LTC frame rate request fps="
+			     + std::to_string(fps) + " df="
+			     + std::to_string(df) + ".\n");
   frameRate.set(fr[4*df + fps]);
 }

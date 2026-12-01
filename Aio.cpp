@@ -381,6 +381,9 @@ AioCard::AioCard(int index)
 {
   modelName = "AIO";
   tcoSyncChoice = 4;
+  // The panel reads syncFreq/syncStatus channels 0..5 by fixed index.
+  requireChannels(syncFreq, 6);
+  requireChannels(syncStatus, 6);
 }
 
 AioCard::~AioCard()

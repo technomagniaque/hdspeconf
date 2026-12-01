@@ -375,6 +375,9 @@ RayDATCard::RayDATCard(int index)
 {
   modelName = "RayDAT";
   tcoSyncChoice = 7;
+  // The panel reads syncFreq/syncStatus channels 0..8 by fixed index.
+  requireChannels(syncFreq, 9);
+  requireChannels(syncStatus, 9);
 }
 
 RayDATCard::~RayDATCard()

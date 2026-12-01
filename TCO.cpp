@@ -4,6 +4,8 @@
 
 #include <stdio.h>
 #include <time.h>
+#include <stdexcept>
+#include <string>
 
 #include "TCO.h"
 #include "HDSPeCard.h"
@@ -91,18 +93,23 @@ void MyTCOPanel::setLtcIn(void)
 
 void MyTCOPanel::setLtcInFrameRate(void)
 {
-  const char* fps[4] = { "24", "25", "29.97", "30" };
-  const char* df[2] = { "fps", "dfps" };
-  char text[25];
+  static const char* fps[4] = { "24", "25", "29.97", "30" };
+  static const char* df[2] = { "fps", "dfps" };
+  char text[32];
   int pullfac = tco->ltcInPullFac - 1000;
+
+  // Values come from the driver: check before indexing the tables.
+  unsigned fpsIdx = tco->ltcInFps;
+  unsigned dfIdx = tco->ltcInDropFrame ? 1 : 0;
+  if (fpsIdx >= 4)
+    throw std::runtime_error("Unrecognized TCO LTC input frame rate value "
+			     + std::to_string(fpsIdx) + ".\n");
 
   if (pullfac != 0)
     snprintf(text, sizeof(text), "%s %s        %+.1f %%",
-	     fps[tco->ltcInFps], df[tco->ltcInDropFrame],
-	     (double)pullfac * 0.1);
+	     fps[fpsIdx], df[dfIdx], (double)pullfac * 0.1);
   else
-    snprintf(text, sizeof(text), "%s %s", 
-	     fps[tco->ltcInFps], df[tco->ltcInDropFrame]);
+    snprintf(text, sizeof(text), "%s %s", fps[fpsIdx], df[dfIdx]);
   
   ltcInFrameRateLabel->SetLabel(tco->ltcInValid ? text : "");
 }
