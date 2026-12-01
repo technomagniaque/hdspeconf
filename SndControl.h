@@ -259,8 +259,9 @@
  * intra-process and system-wide inter-process locking on a control element 
  * and its value cache.
  *
- * Both lockers allow recursive locking. The lock is released by the destructor
- * of the outer-most locker.
+ * CacheLocker allows recursive locking (released by the destructor of the
+ * outer-most locker). ElemLocker does not: the kernel answers -EBUSY to a
+ * second lock of the same element, even from the same process.
  *
  * As always, improper use of the locking mechanisms can lead to deadlock
  * and starvation.
@@ -450,7 +451,7 @@ public:
   //! and false if not active.
   bool isActive(void) const
   {
-    return snd_ctl_elem_info_is_inactive(info);
+    return !snd_ctl_elem_info_is_inactive(info);
   }
 
   //! \brief Check whether the control is readable.
@@ -575,9 +576,12 @@ public:
   //! Later invocations are from the SndCard's event handling thread.
   Callback callOnInfoChange(Callback cb)
   {
+    // Under the cache lock: the event thread reads onInfoChange
+    // concurrently (std::function is not safe to copy and assign at once).
+    CacheLocker g(this);
     Callback old = onInfoChange;
     onInfoChange = cb;
-    if (cb) cb();    
+    if (cb) cb();
     return old;
   }
 
@@ -594,6 +598,9 @@ public:
   //! right before invoking the callback.
   Callback callOnValueChange(Callback cb)
   {
+    // Under the cache lock: the event thread reads onValueChange
+    // concurrently (std::function is not safe to copy and assign at once).
+    CacheLocker g(this);
     Callback old = onValueChange;
     onValueChange = cb;
     if (cb) cb();
@@ -610,6 +617,9 @@ public:
   //! Later invocations are from the SndCard's event handling thread.
   Callback callOnTlvChange(Callback cb)
   {
+    // Under the cache lock: the event thread reads onTlvChange
+    // concurrently (std::function is not safe to copy and assign at once).
+    CacheLocker g(this);
     Callback old = onTlvChange;
     onTlvChange = cb;
     if (cb) cb();
@@ -667,9 +677,10 @@ public:
   //! intra-process threads accessing the cached control element values.
   //! ElemLocker provides inter-process locking of the control element.
   //! 
-  //! Just like CacheLockers, ElemLockers allows recursive locking. The
-  //! inter-process lock is released when the outer-most ElemLocker is
-  //! destroyed.
+  //! Unlike CacheLockers, ElemLockers do NOT allow recursive locking: the
+  //! kernel refuses a second snd_ctl_elem_lock() on an element already locked
+  //! (-EBUSY, even by the same process), so a nested ElemLocker on the same
+  //! element would wait forever. The lock is released by the destructor.
   //!
   //! ElemLocker only prevents against other *processes* accessing the element.
   //! Other *threads* of this process still can. Avoid different threads in a
@@ -813,17 +824,24 @@ class SndAnyControl: public SndControl {
 
   virtual void onElemEvent(unsigned mask)
   {
-    if ((mask & SND_CTL_EVENT_MASK_INFO) && onInfoChange)
-      onInfoChange();
-    if ((mask & SND_CTL_EVENT_MASK_TLV) && onTlvChange)
-      onTlvChange();
-    if ((mask & SND_CTL_EVENT_MASK_VALUE)) {
+    // Callbacks are tested and called with the cache lock held: the main
+    // thread may replace them at the same time (callOn...Change()).
+    if (mask & SND_CTL_EVENT_MASK_INFO) {
+      CacheLocker g(this);
+      if (onInfoChange)
+	onInfoChange();
+    }
+    if (mask & SND_CTL_EVENT_MASK_TLV) {
+      CacheLocker g(this);
+      if (onTlvChange)
+	onTlvChange();
+    }
+    if (mask & SND_CTL_EVENT_MASK_VALUE) {
       if (isReadable())
 	read();
-      if (onValueChange) {
-	CacheLocker g(this);
+      CacheLocker g(this);
+      if (onValueChange)
 	onValueChange();
-      }
     }
   }
   
@@ -1171,9 +1189,14 @@ public:
   //! \brief Return label string for enum value.
   const std::string getEnumLabel(unsigned value) const
   {
-    snd_ctl_elem_info_set_item(info, value);
-    SndCheckErr(snd_hctl_elem_info(elem, info), "hctl_elem_info");
-    return std::string(snd_ctl_elem_info_get_item_name(info));
+    // Own info buffer: the shared <info> member is also read by the event
+    // thread (isReadable()) and must not be overwritten here.
+    snd_ctl_elem_info_t* iteminfo;
+    snd_ctl_elem_info_alloca(&iteminfo);
+    snd_ctl_elem_info_copy(iteminfo, info);
+    snd_ctl_elem_info_set_item(iteminfo, value);
+    SndCheckErr(snd_hctl_elem_info(elem, iteminfo), "hctl_elem_info");
+    return std::string(snd_ctl_elem_info_get_item_name(iteminfo));
   }
 
   //! \brief Return label string for the current value in channel i

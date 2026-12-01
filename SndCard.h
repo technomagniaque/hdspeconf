@@ -15,8 +15,15 @@
  *
  * Construct SndCard object from an ALSA sound card index or name.
  *
- * Control elements are pre-loaded and a asynchronous callback function
- * installed in order to catch element events.
+ * Control elements are pre-loaded. Element events (value/info/TLV change
+ * notifications) are dispatched to the SndControl callbacks by an event
+ * handling thread, which is NOT started by the constructor: call
+ * SndCard::startEventThread() once every SndControl of the card (in a
+ * derived class: every member) is fully constructed, and
+ * SndCard::stopEventThread() before any of them is destroyed. Otherwise the
+ * event thread may invoke the callback of a half-built or destroyed control.
+ * The destructor stops the thread too, but for a derived class this is too
+ * late: its members are destroyed before the SndCard base destructor runs.
  *
  * Getting information
  * -------------------
@@ -45,6 +52,9 @@
  * Other operations
  * ----------------
  * 
+ * - SndCard::startEventThread() / SndCard::stopEventThread(): see above.
+ *   stopEventThread() returns at once (no polling timeout to wait for).
+ * 
  * - SndCard::ioctl() performs a hwdep ioctl read or write on the sound card.
  */
 
@@ -68,9 +78,8 @@ protected:
   snd_hctl_t *hctl { nullptr };       //!< ALSA sound card hcontrol handle.
   snd_ctl_card_info_t *card_info { nullptr };   //!< ALSA sound card info.
 
-  //! \brief Open the sound card control handle, preload control elements
-  //! and install an asynchronous callback handler to catch element
-  //! change notification events.
+  //! \brief Open the sound card control handle and preload control
+  //! elements. Releases everything it allocated if it throws.
   void open(const std::string& cardName);
 
   //! \brief Close the sound card control handle.
@@ -91,11 +100,22 @@ public:
     open(name);
   }
 
-  //! \brief Destructor: close the sound card control handle.
+  //! \brief Destructor: stop the event thread and close the sound card
+  //! control handle.
   virtual ~SndCard()
   {
     close();
   }
+
+  //! \brief Start dispatching element events to the SndControl callbacks.
+  //! Call once all controls of the card are constructed. Does nothing if
+  //! already started.
+  void startEventThread(void);
+
+  //! \brief Stop dispatching element events and wait for the event thread
+  //! to finish. Call before destroying controls of the card. Does nothing if
+  //! not started.
+  void stopEventThread(void);
 
   //! \brief Get control handle for the card. E.g. use a SndCard object
   //! as argument for any ALSA function that takes a snd_ctl_t* argument.

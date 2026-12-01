@@ -3,6 +3,7 @@
  * 20210810,12,0902,03,04,06,12 - Philippe.Bekaert@uhasselt.be */
 
 #include <iostream>
+#include <cerrno>
 
 #include "SndControl.h"
 #include "SndCard.h"
@@ -89,11 +90,15 @@ SndControl* SndControl::Create(const class SndCard* card,
 int SndControl::_elem_cb(snd_hctl_elem_t *elem, unsigned int mask)
 {
   SndControl* c = (SndControl*) snd_hctl_elem_get_callback_private(elem);
+  // Exceptions must not cross alsa-lib (C code). Report them all: a
+  // silently dropped event leaves the display out of date with no trace.
   try {
     c->onElemEvent(mask);
-  } catch (const std::runtime_error& e) {
-    std::cerr << e.what() << "\n";
-  } catch (...) {}
+  } catch (const std::exception& e) {
+    std::cerr << "Control '" << c->getName() << "' event: " << e.what() << "\n";
+  } catch (...) {
+    std::cerr << "Control '" << c->getName() << "' event: unknown error.\n";
+  }
   return 0;
 }
 
@@ -104,8 +109,14 @@ SndControl::SndControl(const class SndCard* _card,
   name = std::string(snd_hctl_elem_get_name(elem));
 
   // get value type and count
-  snd_ctl_elem_info_malloc(&info);
-  SndCheckErr(snd_hctl_elem_info(elem, info), "hctl_elem_info");
+  SndCheckErr(snd_ctl_elem_info_malloc(&info), "ctl_elem_info_malloc");
+  int rc = snd_hctl_elem_info(elem, info);
+  if (rc < 0) {
+    // The destructor does not run when the constructor throws.
+    snd_ctl_elem_info_free(info);
+    info = nullptr;
+    SndCheckErr(rc, "hctl_elem_info");
+  }
   type = snd_ctl_elem_info_get_type(info);
   count = snd_ctl_elem_info_get_count(info);
 }
@@ -168,8 +179,10 @@ bool SndControl::try_lock(void)
   snd_ctl_elem_id_t* id;
   snd_ctl_elem_id_alloca(&id);  
   getId(id);
+  // alsa-lib returns a NEGATIVE error code: -EBUSY when another process
+  // holds the lock (comparing with EBUSY made every contention throw).
   int rc = snd_ctl_elem_lock(*card, id);
-  if (rc != 0 && rc != EBUSY)
+  if (rc != 0 && rc != -EBUSY)
     SndCheckErr(rc, "ctl_elem_lock");
   return rc == 0;
 }

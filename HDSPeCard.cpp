@@ -4,6 +4,8 @@
  * - Philippe.Bekaert@uhasselt.be */
 
 #include <math.h>
+#include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 #include <iostream>
 #include <string>
@@ -18,41 +20,64 @@
 
 HDSPeCardEnumerator::HDSPeCardEnumerator()
 {
-  for (int i = -1; snd_card_next(&i) >= 0 && i >= 0; ) {
-    char* name;
-    snd_card_get_longname(i, &name);
+  int i = -1, rc;
+  while ((rc = snd_card_next(&i)) >= 0 && i >= 0) {
+    char* longname {nullptr};
+    rc = snd_card_get_longname(i, &longname);
+    if (rc < 0) {
+      std::cerr << "Card " << i << " : cannot read name: " << snd_strerror(rc)
+		<< " (skipped)\n";
+      continue;
+    }
+    const std::string name(longname);
+    free(longname);                  // allocated by alsa-lib
     std::cout << "Card " << i << " : " << name << "\n";
+
+    auto is = [&name](const char* prefix) {
+      return name.compare(0, strlen(prefix), prefix) == 0;
+    };
 
     HDSPeCard* newcard {nullptr};
     try {
-      if (strncmp(name, "RME AIO Pro", strlen("RME AIO Pro")) == 0) {
+      if (is("RME AIO Pro"))
 	newcard = new AioProCard(i);
-      }
-      else if (strncmp(name, "RME AIO", strlen("RME AIO")) == 0) {
+      else if (is("RME AIO"))
 	newcard = new AioCard(i);
-      }
-      else if (strncmp(name, "RME RayDAT", strlen("RME RayDAT")) == 0) {
+      else if (is("RME RayDAT"))
 	newcard = new RayDATCard(i);
-      }
-      else if (strncmp(name, "RME AES", strlen("RME AES")) == 0) {
+      else if (is("RME AES"))
 	newcard = new AESCard(i);
-      }
-      else if (strncmp(name, "RME MADI", strlen("RME MADI")) == 0) {
+      else if (is("RME MADI"))
 	newcard = new MADICard(i);
+
+      if (newcard) {
+	// All controls of the card exist now: safe to dispatch their events.
+	newcard->startEventThread();
+	cards.push_back(newcard);
       }
-    } catch (std::runtime_error& e) {
-      std::cerr << e.what() << "\n";
-      delete newcard; newcard = nullptr;
+    } catch (std::exception& e) {
+      // Either the card object was not built (newcard is still nullptr), or
+      // its event thread could not be started / it could not be listed.
+      if (newcard) {
+	newcard->stopEventThread();   // before its controls are destroyed
+	delete newcard;
+      }
+      std::cerr << "Card " << i << " (" << name << ") skipped: " << e.what() << "\n";
     }
-    if (newcard)
-      cards.push_back(newcard);
   }
+  if (rc < 0)
+    std::cerr << "ALSA snd_card_next error " << rc << ": " << snd_strerror(rc)
+	      << ": card enumeration stopped early.\n";
 }
 
 HDSPeCardEnumerator::~HDSPeCardEnumerator()
 {
-  for (auto card: cards)
+  for (auto card: cards) {
+    // Stop the event thread BEFORE the controls (members of the derived
+    // card classes) are destroyed: it could otherwise invoke their callbacks.
+    card->stopEventThread();
     delete card;
+  }
 }
 
 //////////////////////////////////////////////////////////////////////////

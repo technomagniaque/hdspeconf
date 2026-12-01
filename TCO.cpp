@@ -44,9 +44,9 @@ MyTCOPanel::MyTCOPanel(class HDSPeTCO* _tco, class wxWindow* parent)
   // Need to add our own callback to the card panel callbacks for
   // sampleRate and preferredRef.
   update_cardPreferredRef = tco->card->preferredRef.callOnValueChange
-    ([this](){PostCB([this](){update_preferredRef();});});
+    (POSTCB(update_preferredRef, preferredRef));
   update_cardSampleRate = tco->card->sampleRate.callOnValueChange
-    ([this](){PostCB([this](){update_systemSampleRate();});});
+    (POSTCB(update_systemSampleRate, sampleRate));
   if (!update_cardPreferredRef || !update_cardSampleRate)
     throw std::runtime_error("MyTCOPanel: card callbacks not set!\n");
   

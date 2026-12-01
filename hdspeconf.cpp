@@ -124,23 +124,12 @@ public:
       std::cerr << "Unhandled exception caught.\n";
     }
   }
-  
-  //! \brief Post callback function.
-  void post(std::function<void(void)> cb)
-  {
-    CallAfter(cb);
-  }
 
 protected:
   MainWindow* mainWindow {nullptr};
 };
 
 IMPLEMENT_APP(HDSPeConf)
-
-void PostCB(std::function<void(void)> cb)
-{
-  ::wxGetApp().post(cb);
-}
 
 #ifdef NEVER
 #include <time.h>
