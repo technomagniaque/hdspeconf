@@ -16,6 +16,9 @@
 #include <sys/types.h>
 
 #include <wx/choicebk.h>
+#include <wx/filename.h>
+#include <wx/stdpaths.h>
+#include <wx/filefn.h>
 
 #include "NoCardsPanel.h"
 
@@ -81,7 +84,16 @@ public:
   bool OnInit() override
   {
     wxInitAllImageHandlers();
-    
+
+    // The (wxGlade generated) panels load "./dialog-warning.png" relative to
+    // the current directory, so starting hdspeconf from $PATH elsewhere
+    // than its own folder gave one "can't load image" error per warning
+    // icon. Move to the executable's real folder (symlinks resolved) when
+    // the icon is there; otherwise keep the current directory.
+    wxFileName exe(wxStandardPaths::Get().GetExecutablePath());
+    if (wxFileExists(exe.GetPathWithSep() + wxT("dialog-warning.png")))
+      wxSetWorkingDirectory(exe.GetPath());
+
     try {
       mainWindow = new MainWindow;      
       SetTopWindow(mainWindow);
@@ -89,9 +101,16 @@ public:
       mainWindow->Show();
     } catch (std::exception &e) {
       std::cerr << "OnInit C++ exception caught: " << e.what() << "\n";
+      // Launched from the desktop menu, stderr is invisible: tell the user.
+      wxSafeShowMessage(wxT("hdspeconf"),
+			wxString::FromUTF8(std::string("hdspeconf cannot start: ") + e.what()));
       return false;
     } catch (...) {
       std::cerr << "OnInit: unhandled exception caught.\n";
+      // Used to return true with no window: the program kept running,
+      // invisible, with nothing to close.
+      wxSafeShowMessage(wxT("hdspeconf"), wxT("hdspeconf cannot start: unknown error."));
+      return false;
     }
     return true;
   }
