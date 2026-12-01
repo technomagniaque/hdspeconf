@@ -3,9 +3,11 @@ User space configuration tool for [RME](http://www.rme-audio.com/) HDSPe MADI / 
 
 **Building hdspeconf**
 
-- Prerequisites: hdspeconf builds upon ALSA lib and [wxWidgets](https://www.wxwidgets.org). On ubuntu, 
+- Prerequisites: hdspeconf builds upon ALSA lib and [wxWidgets](https://www.wxwidgets.org). On Debian 13 (trixie) and recent Ubuntu,
 
-     apt-get install libasound2-dev wx3.0-headers libwxgtk3.0-dev
+     apt-get install build-essential libasound2-dev libwxgtk3.2-dev
+
+  (older Ubuntu releases: `libasound2-dev wx3.0-headers libwxgtk3.0-dev`).
 
 The GUI panels were designed with [wxGlade](http://wxglade.sourceforge.net). You do not need wxGlade as long as you do not need or want to update the panel designs. If you do, make sure to use wxGlade version 1.0.3 or later. Older versions of wxGlade (such as the stock version on Ubuntu 20.04) will not work.
 
@@ -15,6 +17,11 @@ The GUI panels were designed with [wxGlade](http://wxglade.sourceforge.net). You
       make
       
 This will build the hdspeconf executable in your repository clone folder.
+`CXXFLAGS`, `CPPFLAGS` and `LDFLAGS` are taken from the environment, e.g.
+the Debian hardening flags: `eval "$(DEB_BUILD_MAINT_OPTIONS=hardening=+all dpkg-buildflags --export=sh)"` before `make`.
+
+- `make test` builds and runs the unit tests (sample rate and pitch helpers,
+card enumeration). They need no RME card.
 
 - hdspeconf is tested only against the latest version of the [snd-hdspe](https://github.com/PhilippeBekaert/snd-hdspe) 
 driver. Make sure you have the latest [snd-hdspe](https://github.com/PhilippeBekaert/snd-hdspe) installed on your 
@@ -23,14 +30,21 @@ system.
 **Installation**
 
 - Copy hdspeconf and dialog-warning.png to a folder of your choice, e.g. ~/bin. Add that folder to your $PATH.
+hdspeconf finds dialog-warning.png next to its executable (symbolic links are followed), whatever the current folder.
+
+- Debian 13 amd64 package: pushing a `v<version>` tag runs `.github/workflows/release-deb.yml`, which builds
+`hdspeconf_<version>-1_amd64.deb` (program in `/usr/lib/hdspeconf`, launcher `/usr/bin/hdspeconf`, desktop entry) and
+attaches it with its SHA256SUMS.txt to the GitHub release. Install it with `apt install ./hdspeconf_<version>-1_amd64.deb`;
+remove it with `apt remove hdspeconf`.
 
 **Usage**
 
-- cd to your repository clone folder, or make sure hdspeconf is in a folder in your $PATH, and type
+- Make sure hdspeconf is in a folder in your $PATH (or cd to your repository clone folder), and type
 
      hdspeconf
      
 on the command line, or make a desktop launcher for it and double click that. There are no command line arguments (yet, at this time).
+If hdspeconf cannot start, it tells why in a message box (and on stderr).
 
 - If you have a supported RME HDSPe card on your system, and the [snd-hdspe](https://github.com/PhilippeBekaert/snd-hdspe) driver is running, a panel comes up with configuration options and settings for your card(s). If either condition is not fulfilled, hdspeconf will
 tell you as well.

@@ -1,3 +1,7 @@
 
 doc/.DS_Store
 .DS_Store
+*.o
+/hdspeconf
+/tests/test_hdspe
+/dist/
