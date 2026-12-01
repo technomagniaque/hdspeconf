@@ -64,10 +64,17 @@ jobs:
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "deb=hdspeconf_${VER}-1_amd64.deb" >> "$GITHUB_OUTPUT"
 
-      - name: Build hdspeconf
+      - name: Build hdspeconf (Debian hardening flags) and run unit tests
+        shell: bash
         run: |
+          # Same compiler/linker flags as a Debian package: stack protector,
+          # _FORTIFY_SOURCE, format-security, full RELRO + BIND_NOW, PIE.
+          export DEB_BUILD_MAINT_OPTIONS=hardening=+all
+          eval "$(dpkg-buildflags --export=sh)"
+          export CXXFLAGS="${CXXFLAGS} -Wall"
           make depend
           make -j"$(nproc)"
+          make test
 
       - name: Package .deb (runtime dependencies only)
         env:
